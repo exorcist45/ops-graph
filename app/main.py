@@ -1,8 +1,9 @@
 """HTTP API and frontend for OpsGraph.
 
 Run with: uvicorn app.main:app
-Behind a reverse proxy, add --proxy-headers so rate limits apply per visitor
-rather than to the proxy's address.
+
+Behind reverse proxies, set TRUSTED_PROXY_HOPS to the number of proxies in front
+of the app so rate limits apply per visitor rather than to the proxy's address.
 """
 
 # No `from __future__ import annotations` here: slowapi's decorator hides this
@@ -116,6 +117,31 @@ class HealthResponse(BaseModel):
 # -- Helpers ------------------------------------------------------------------------
 
 
+def _client_ip_key(trusted_proxy_hops: int):
+    """Build the rate-limit key function.
+
+    Each proxy appends the address it received the request from to
+    X-Forwarded-For, so behind N trusted proxies the visitor's address is the Nth
+    entry from the right. Entries further left come from the visitor and can be
+    forged, which is why uvicorn's --forwarded-allow-ips "*" (it uses the leftmost
+    entry) would let anyone bypass the limit.
+    """
+
+    def key(request: Request) -> str:
+        if trusted_proxy_hops > 0:
+            forwarded = [
+                address.strip()
+                for header in request.headers.getlist("x-forwarded-for")
+                for address in header.split(",")
+                if address.strip()
+            ]
+            if forwarded:
+                return forwarded[-min(trusted_proxy_hops, len(forwarded))]
+        return get_remote_address(request)
+
+    return key
+
+
 def _uses_own_key(request: Request) -> bool:
     return bool(request.headers.get(API_KEY_HEADER, "").strip())
 
@@ -195,7 +221,9 @@ async def _read_upload(request: Request) -> IngestRequest:
 
 
 def create_app(
-    sessions: SessionManager | None = None, rate_limit: str | None = None
+    sessions: SessionManager | None = None,
+    rate_limit: str | None = None,
+    trusted_proxy_hops: int | None = None,
 ) -> FastAPI:
     """Build the app. Without `sessions`, the seed graph is built at startup."""
 
@@ -211,7 +239,9 @@ def create_app(
         app.state.sessions = sessions
 
     limit = rate_limit or os.getenv("RATE_LIMIT") or DEFAULT_RATE_LIMIT
-    limiter = Limiter(key_func=get_remote_address)
+    if trusted_proxy_hops is None:
+        trusted_proxy_hops = int(os.getenv("TRUSTED_PROXY_HOPS") or 0)
+    limiter = Limiter(key_func=_client_ip_key(trusted_proxy_hops))
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limited)
 

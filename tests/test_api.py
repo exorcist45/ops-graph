@@ -48,8 +48,9 @@ def gemini(monkeypatch):
     return fake
 
 
-def make_client(seed, rate_limit="100/hour"):
-    return TestClient(create_app(SessionManager(seed), rate_limit=rate_limit))
+def make_client(seed, rate_limit="100/hour", trusted_proxy_hops=0):
+    app = create_app(SessionManager(seed), rate_limit=rate_limit, trusted_proxy_hops=trusted_proxy_hops)
+    return TestClient(app)
 
 
 @pytest.fixture
@@ -312,6 +313,33 @@ def test_own_key_bypasses_the_rate_limit(seed, gemini):
     assert ingest_json(client, headers=own_key).status_code == 200
     # A blank header doesn't count as bringing your own key.
     assert chat(client, headers={"X-Custom-Api-Key": "  "})[0].status_code == 429
+
+
+def test_behind_a_proxy_each_visitor_gets_their_own_limit(seed, gemini):
+    client = make_client(seed, rate_limit="1/hour", trusted_proxy_hops=1)
+    gemini.turns = [[text("ok")] for _ in range(3)]
+    visitor = lambda ip: {"X-Forwarded-For": ip}  # noqa: E731
+
+    assert chat(client, headers=visitor("203.0.113.7"))[0].status_code == 200
+    assert chat(client, headers=visitor("198.51.100.4"))[0].status_code == 200
+    assert chat(client, headers=visitor("203.0.113.7"))[0].status_code == 429
+
+
+def test_forged_forwarded_addresses_do_not_bypass_the_limit(seed, gemini):
+    client = make_client(seed, rate_limit="1/hour", trusted_proxy_hops=1)
+    gemini.turns = [[text("ok")]]
+
+    # The visitor sends a fake address; the proxy appends the real one on the right.
+    assert chat(client, headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.7"})[0].status_code == 200
+    assert chat(client, headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.7"})[0].status_code == 429
+
+
+def test_forwarded_header_is_ignored_without_trusted_proxies(seed, gemini):
+    client = make_client(seed, rate_limit="1/hour")
+    gemini.turns = [[text("ok")]]
+
+    assert chat(client, headers={"X-Forwarded-For": "203.0.113.7"})[0].status_code == 200
+    assert chat(client, headers={"X-Forwarded-For": "198.51.100.4"})[0].status_code == 429
 
 
 def test_cors_allows_configured_origins(seed, gemini, monkeypatch):
