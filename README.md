@@ -9,7 +9,7 @@ app_port: 7860
 
 # OpsGraph — Incident & RCA Copilot
 
-[![CI](https://github.com/exorcist45/jarvis-knowledge-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/exorcist45/jarvis-knowledge-agent/actions/workflows/ci.yml)
+[![CI](https://github.com/exorcist45/ops-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/exorcist45/ops-graph/actions/workflows/ci.yml)
 
 OpsGraph is an AI copilot for site reliability engineers. It keeps a graph of your services, datastores, past incidents, root causes and runbooks, and answers questions like *"what breaks if Redis goes down?"* by running real graph algorithms over it rather than guessing. You watch the reasoning happen: every node the agent touches lights up on a live dependency graph as it works.
 
@@ -76,8 +76,8 @@ flowchart LR
 Requires Python 3.11 or later and a [Gemini API key](https://aistudio.google.com/apikey).
 
 ```bash
-git clone https://github.com/exorcist45/jarvis-knowledge-agent.git
-cd jarvis-knowledge-agent
+git clone https://github.com/exorcist45/ops-graph.git
+cd ops-graph
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
