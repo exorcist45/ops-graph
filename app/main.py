@@ -1,4 +1,4 @@
-"""HTTP API and frontend for Jarvis.
+"""HTTP API and frontend for OpsGraph.
 
 Run with: uvicorn app.main:app
 Behind a reverse proxy, add --proxy-headers so rate limits apply per visitor
@@ -31,7 +31,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.datastructures import UploadFile
 
-from app.agent import JarvisAgent, MissingAPIKeyError, describe_error, is_key_error
+from app.agent import OpsGraphAgent, MissingAPIKeyError, describe_error, is_key_error
 from app.graph_engine import KnowledgeGraphEngine, SessionManager
 from app.seed_data import build_seed_engine
 
@@ -120,9 +120,9 @@ def _uses_own_key(request: Request) -> bool:
     return bool(request.headers.get(API_KEY_HEADER, "").strip())
 
 
-def _build_agent(engine: KnowledgeGraphEngine, api_key: str | None) -> JarvisAgent:
+def _build_agent(engine: KnowledgeGraphEngine, api_key: str | None) -> OpsGraphAgent:
     try:
-        return JarvisAgent(engine, api_key=api_key)
+        return OpsGraphAgent(engine, api_key=api_key)
     except MissingAPIKeyError:
         raise HTTPException(
             401, "This server has no Gemini API key. Add your own key to continue."
@@ -132,8 +132,8 @@ def _build_agent(engine: KnowledgeGraphEngine, api_key: str | None) -> JarvisAge
 def _gemini_http_error(exc: Exception) -> HTTPException:
     message = describe_error(exc)
     if isinstance(exc, errors.APIError):
-        if exc.code == 429:
-            return HTTPException(429, message)
+        if exc.code in (429, 503):
+            return HTTPException(exc.code, message)
         if is_key_error(exc):
             return HTTPException(401, message)
     return HTTPException(502, message)
@@ -206,7 +206,7 @@ def create_app(
             app.state.sessions = SessionManager(await asyncio.to_thread(build_seed_engine))
         yield
 
-    app = FastAPI(title="Jarvis Knowledge Agent", lifespan=lifespan)
+    app = FastAPI(title="OpsGraph Incident & RCA Copilot", lifespan=lifespan)
     if sessions is not None:
         app.state.sessions = sessions
 

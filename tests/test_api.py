@@ -4,6 +4,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors
 
 from app.agent import ExtractedGraph
 from app.graph_engine import SessionManager
@@ -17,11 +18,11 @@ OTHER_SESSION = "session-b2"
 EXTRACTION = ExtractedGraph.model_validate(
     {
         "entities": [
-            {"label": "Saga Pattern", "category": "concept", "content": "Distributed transactions."},
-            {"label": "Apache Kafka", "category": "system", "content": "Ignored: already exists."},
+            {"label": "PgBouncer", "category": "service", "content": "Connection pooler."},
+            {"label": "PostgreSQL Primary", "category": "datastore", "content": "Ignored: exists."},
         ],
         "relationships": [
-            {"source_label": "Saga Pattern", "target_label": "Apache Kafka", "relation": "uses"}
+            {"source_label": "PgBouncer", "target_label": "PostgreSQL Primary", "relation": "depends_on"}
         ],
     }
 )
@@ -76,7 +77,7 @@ def chat(client, message="hi", headers=None, **body):
 
 
 def ingest_json(client, headers=None, **overrides):
-    body = {"session_id": SESSION, "title": "Notes", "text": "Sagas run on Kafka.", **overrides}
+    body = {"session_id": SESSION, "title": "Notes", "text": "PgBouncer pools Postgres connections.", **overrides}
     return client.post("/api/ingest", json=body, headers=headers)
 
 
@@ -95,7 +96,7 @@ def test_index_serves_the_frontend(client):
     response = client.get("/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "<title>Jarvis Knowledge Agent</title>" in response.text
+    assert "<title>OpsGraph // Incident &amp; RCA Copilot</title>" in response.text
 
 
 @pytest.mark.parametrize(("key", "configured"), [("server-key", True), ("  ", False)])
@@ -110,7 +111,7 @@ def test_health_reports_default_key(client, monkeypatch, key, configured):
 
 def test_graph_returns_the_seed_vault(client):
     graph = get_graph(client)
-    assert len(graph["nodes"]) == 17
+    assert len(graph["nodes"]) == 16
     assert len(graph["links"]) == 22
     assert set(graph["nodes"][0]) == {
         "id", "label", "category", "content", "created_at", "degree", "val",
@@ -125,11 +126,11 @@ def test_invalid_session_ids_are_rejected(client, session_id):
 
 def test_reset_restores_the_seed_vault(client):
     assert ingest_json(client).status_code == 200
-    assert len(get_graph(client)["nodes"]) == 18
+    assert len(get_graph(client)["nodes"]) == 17
 
     response = client.post("/api/reset", json={"session_id": SESSION})
     assert response.status_code == 200
-    assert len(response.json()["nodes"]) == 17
+    assert len(response.json()["nodes"]) == 16
     assert get_graph(client) == response.json()
 
 
@@ -138,11 +139,11 @@ def test_reset_restores_the_seed_vault(client):
 
 def test_chat_streams_agent_events_as_sse(client, gemini):
     gemini.turns = [
-        [text("Searching", thought=True), call("search_knowledge_graph", query="leader election")],
-        [call("create_or_update_node", label="Paxos", category="concept", content="Consensus.")],
-        [text("Raft elects a leader.")],
+        [text("Tracing", thought=True), call("trace_blast_radius", node_label="Redis Session Cache")],
+        [call("create_or_update_node", label="PgBouncer", category="service", content="Pooler.")],
+        [text("Auth Service and Payment Worker fail first.")],
     ]
-    response, events = chat(client, "how do servers elect a leader?")
+    response, events = chat(client, "Trace the blast radius if Redis Session Cache goes down")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -151,13 +152,13 @@ def test_chat_streams_agent_events_as_sse(client, gemini):
     assert [event["type"] for event in events] == [
         "thought", "tool_start", "tool_end", "tool_start", "tool_end", "text", "done",
     ]  # fmt: skip
-    assert events[2]["focus_node_ids"][0] == "raft"
+    assert events[2]["focus_node_ids"][:3] == ["redis-session-cache", "auth-service", "payment-worker"]
     assert events[-1]["graph_mutated"] is True
     assert gemini.keys == ["server-key"]
 
     # The change is visible to later requests in the same session only.
-    assert "paxos" in {node["id"] for node in get_graph(client)["nodes"]}
-    assert len(get_graph(client, OTHER_SESSION)["nodes"]) == 17
+    assert "pgbouncer" in {node["id"] for node in get_graph(client)["nodes"]}
+    assert len(get_graph(client, OTHER_SESSION)["nodes"]) == 16
 
 
 def test_chat_sends_history_to_the_model(client, gemini):
@@ -208,27 +209,28 @@ def test_invalid_chat_requests_are_rejected(client, gemini, body):
 
 
 def test_ingest_json_skips_the_chat_loop(client, gemini):
-    response = ingest_json(client, text="Sagas coordinate transactions over Kafka.")
+    response = ingest_json(client, text="PgBouncer sits in front of PostgreSQL Primary.")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["focus_node_ids"] == ["saga-pattern", "kafka"]
-    assert body["activated_node_ids"] == ["saga-pattern", "kafka"]
+    assert body["focus_node_ids"] == ["pgbouncer", "postgres-primary"]
+    assert body["activated_node_ids"] == ["pgbouncer", "postgres-primary"]
     assert body["summary"] == "Added 1 nodes and 1 links"
-    assert len(body["graph"]["nodes"]) == 18
-    assert {"source": "saga-pattern", "target": "kafka", "relation": "uses"} in body["graph"]["links"]
+    assert len(body["graph"]["nodes"]) == 17
+    link = {"source": "pgbouncer", "target": "postgres-primary", "relation": "depends_on"}
+    assert link in body["graph"]["links"]
     assert gemini.requests == []
     [request] = gemini.extraction_requests
-    assert request.endswith("Document title: Notes\n\nDocument:\nSagas coordinate transactions over Kafka.")
+    assert request.endswith("Document title: Notes\n\nDocument:\nPgBouncer sits in front of PostgreSQL Primary.")
 
 
 @pytest.mark.parametrize("filename", ["notes.md", "NOTES.TXT"])
 def test_ingest_file_upload(client, gemini, filename):
-    response = upload(client, filename, "﻿Sagas run on Kafka.".encode())
+    response = upload(client, filename, "﻿PgBouncer pools Postgres connections.".encode())
     assert response.status_code == 200
     stem = filename.split(".")[0]
     [request] = gemini.extraction_requests
-    assert request.endswith(f"Document title: {stem}\n\nDocument:\nSagas run on Kafka.")
+    assert request.endswith(f"Document title: {stem}\n\nDocument:\nPgBouncer pools Postgres connections.")
 
 
 def test_ingest_upload_uses_given_title(client, gemini):
@@ -256,7 +258,7 @@ def test_invalid_ingest_requests_are_rejected(client, gemini, make_request, stat
     response = make_request(client)
     assert response.status_code == status, response.text
     assert gemini.extraction_requests == []
-    assert len(get_graph(client)["nodes"]) == 17
+    assert len(get_graph(client)["nodes"]) == 16
 
 
 @pytest.mark.parametrize(
@@ -265,6 +267,7 @@ def test_invalid_ingest_requests_are_rejected(client, gemini, make_request, stat
         (api_error(429, "Resource exhausted"), 429, "quota"),
         (api_error(400, "API key not valid. Please pass a valid API key."), 401, "API key"),
         (api_error(404, "models/x is not found"), 502, "not available"),
+        (errors.ServerError(503, {"error": {"code": 503, "message": "high demand"}}), 503, "overloaded"),
         (ConnectionError("network down"), 502, "Try again"),
     ],
 )

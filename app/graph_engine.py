@@ -6,7 +6,7 @@ import copy
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -221,6 +221,87 @@ class KnowledgeGraphEngine:
                 self._graph.to_undirected(as_view=True), node_id, cutoff=depth
             )
             return self._export(self._graph.subgraph(hops))
+
+    def blast_radius(self, node_id: str, through_categories: Collection[str]) -> dict[str, Any]:
+        """Find what a failure of `node_id` affects, following dependency edges only.
+
+        Only nodes whose category is in `through_categories`, and the edges between
+        them, are considered. Edges point from a component to what it relies on, so
+        `upstream` (ancestors) lists everything that transitively depends on the node
+        and fails with it, and `downstream` (descendants) lists what the node relies
+        on. Each entry includes `hops`, its distance from the node.
+        """
+        allowed = set(through_categories)
+        with self._lock:
+            self._require_node(node_id)
+            category = self._graph.nodes[node_id]["category"]
+            if category not in allowed:
+                raise ValueError(
+                    f"Blast radius needs a {' or '.join(sorted(allowed))}, "
+                    f"not a {category} node"
+                )
+            dependencies = nx.subgraph_view(
+                self._graph, filter_node=lambda n: self._graph.nodes[n]["category"] in allowed
+            )
+            upstream = nx.ancestors(dependencies, node_id)
+            downstream = nx.descendants(dependencies, node_id)
+            hops_up = nx.single_source_shortest_path_length(
+                dependencies.reverse(copy=False), node_id
+            )
+            hops_down = nx.single_source_shortest_path_length(dependencies, node_id)
+
+            def entries(ids: set[str], hops: dict[str, int]) -> list[dict[str, Any]]:
+                found = [{**self._node_dict(i), "hops": hops[i]} for i in ids]
+                return sorted(found, key=lambda entry: (entry["hops"], entry["label"]))
+
+            return {
+                "node": self._node_dict(node_id),
+                "upstream": entries(upstream, hops_up),
+                "downstream": entries(downstream, hops_down),
+            }
+
+    def dependency_path(self, source_id: str, target_id: str) -> dict[str, Any] | None:
+        """Shortest path between two nodes, or None if they aren't connected.
+
+        Tries, in order: following edges from source to target ("forward"),
+        following edges from target to source ("reverse", how a failure at the target
+        reaches the source), then ignoring direction ("undirected"). Each hop reports
+        the stored edge and whether the path follows it "forward" or "backward".
+        """
+        with self._lock:
+            self._require_node(source_id)
+            self._require_node(target_id)
+            attempts = (
+                ("forward", self._graph, source_id, target_id),
+                ("reverse", self._graph, target_id, source_id),
+                ("undirected", self._graph.to_undirected(as_view=True), source_id, target_id),
+            )
+            for mode, graph, start, end in attempts:
+                try:
+                    path = nx.shortest_path(graph, start, end)
+                    break
+                except nx.NetworkXNoPath:
+                    continue
+            else:
+                return None
+            if mode == "reverse":
+                path.reverse()
+
+            hops = []
+            for a, b in zip(path, path[1:]):
+                if self._graph.has_edge(a, b):
+                    source, target, direction = a, b, "forward"
+                else:
+                    source, target, direction = b, a, "backward"
+                relation = self._graph.edges[source, target]["relation"]
+                hops.append(
+                    {"source": source, "target": target, "relation": relation, "direction": direction}
+                )
+            return {
+                "mode": mode,
+                "nodes": [self._node_dict(node_id) for node_id in path],
+                "hops": hops,
+            }
 
     def export_json(self) -> dict[str, Any]:
         """Export the whole graph as `{"nodes": [...], "links": [...]}`."""

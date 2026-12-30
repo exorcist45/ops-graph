@@ -1,1 +1,1 @@
-"""Jarvis knowledge agent."""
+"""OpsGraph: incident and root-cause analysis copilot."""

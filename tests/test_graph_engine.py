@@ -6,7 +6,7 @@ from typing import get_args
 import numpy as np
 import pytest
 
-from app.agent import Category
+from app.agent import DEPENDENCY_CATEGORIES, Category
 from app.graph_engine import FastEmbedder, KnowledgeGraphEngine, SessionManager
 from app.seed_data import build_seed_engine
 
@@ -71,14 +71,14 @@ def test_update_keeps_timestamp_and_only_reembeds_changed_text():
 
 def test_updated_content_changes_search_results(engine):
     query = "how to bake sourdough bread"
-    assert engine.semantic_search(query, top_k=1)[0]["node"]["id"] != "kafka"
-    engine.add_node("kafka", "Sourdough", "Cooking", "Baking bread with a fermented starter.")
-    assert engine.semantic_search(query, top_k=1)[0]["node"]["id"] == "kafka"
+    assert engine.semantic_search(query, top_k=1)[0]["node"]["id"] != "kafka-payment-events"
+    engine.add_node("kafka-payment-events", "Sourdough", "Cooking", "Baking bread with a starter.")
+    assert engine.semantic_search(query, top_k=1)[0]["node"]["id"] == "kafka-payment-events"
 
 
 def test_edge_requires_existing_nodes(engine):
     with pytest.raises(KeyError):
-        engine.add_edge("rag", "missing", "uses")
+        engine.add_edge("api-gateway", "missing", "depends_on")
     assert "missing" not in ids(engine.export_json())
 
 
@@ -88,12 +88,12 @@ def test_edge_requires_existing_nodes(engine):
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
-        ("how do servers agree on a leader when machines crash", "raft"),
-        ("stop the model making things up by giving it source documents", "rag"),
-        ("prevent one failing service from taking down the others", "circuit-breaker"),
-        ("find where a slow request spent its time across services", "observability"),
-        ("automatically restart and scale containers", "kubernetes"),
-        ("approximate nearest neighbor index", "vector-database"),
+        ("users were logged out after a cache failover", "inc-2103-session-loss"),
+        ("all database connections are checked out and queries time out", "rc-pool-exhaustion"),
+        ("how do I recover an exhausted postgres pool", "rb-pool-recovery"),
+        ("retries at every layer multiplied the load", "rc-retry-storm"),
+        ("consumer lag kept growing and orders were not charged", "inc-2077-payment-backlog"),
+        ("which component validates bearer tokens", "auth-service"),
     ],
 )
 def test_semantic_search_ranks_expected_node_first(seed, query, expected):
@@ -101,42 +101,49 @@ def test_semantic_search_ranks_expected_node_first(seed, query, expected):
 
 
 def test_semantic_search_result_shape(seed):
-    results = seed.semantic_search("consensus and replication", top_k=3)
+    results = seed.semantic_search("replica promoted while behind, sessions lost", top_k=3)
     scores = [r["score"] for r in results]
 
     assert len(results) == 3
     assert scores == sorted(scores, reverse=True)
     assert all(-1.0 <= score <= 1.0 + 1e-5 for score in scores)
 
-    raft = next(r for r in results if r["node"]["id"] == "raft")
-    neighbors = {(n["id"], n["relation"], n["direction"]) for n in raft["neighbors"]}
+    cause = next(r for r in results if r["node"]["id"] == "rc-replication-lag-failover")
+    neighbors = {(n["id"], n["relation"], n["direction"]) for n in cause["neighbors"]}
     assert neighbors == {
-        ("cap-theorem", "favors_consistency_in", "outgoing"),
-        ("kafka", "replicates_metadata_with", "incoming"),
-        ("kubernetes", "stores_state_via_etcd", "incoming"),
+        ("redis-session-cache", "occurs_in", "outgoing"),
+        ("rb-redis-failover", "mitigated_by", "outgoing"),
+        ("inc-2103-session-loss", "triggered_by", "incoming"),
     }
 
 
 def test_semantic_search_edge_cases(seed):
     assert KnowledgeGraphEngine().semantic_search("anything") == []
     assert seed.semantic_search("   ") == []
-    assert len(seed.semantic_search("systems", top_k=100)) == 17
+    assert len(seed.semantic_search("outage", top_k=100)) == 16
     with pytest.raises(ValueError):
-        seed.semantic_search("systems", top_k=0)
+        seed.semantic_search("outage", top_k=0)
 
 
 # -- Subgraph and export ----------------------------------------------------
 
 
 def test_subgraph_respects_depth_in_both_directions(seed):
-    assert ids(seed.get_subgraph("observability", depth=0)) == {"observability"}
-    assert ids(seed.get_subgraph("observability", depth=1)) == {"observability", "circuit-breaker"}
+    assert ids(seed.get_subgraph("rb-redis-failover", depth=0)) == {"rb-redis-failover"}
+    assert ids(seed.get_subgraph("rb-redis-failover", depth=1)) == {
+        "rb-redis-failover", "rc-replication-lag-failover",
+    }  # fmt: skip
 
-    two_hops = seed.get_subgraph("observability")
-    assert ids(two_hops) == {"observability", "circuit-breaker", "ai-agent"}
+    two_hops = seed.get_subgraph("rb-redis-failover")
+    assert ids(two_hops) == {
+        "rb-redis-failover", "rc-replication-lag-failover", "inc-2103-session-loss",
+        "redis-session-cache",
+    }  # fmt: skip
     assert {(link["source"], link["target"]) for link in two_hops["links"]} == {
-        ("observability", "circuit-breaker"),
-        ("ai-agent", "circuit-breaker"),
+        ("rc-replication-lag-failover", "rb-redis-failover"),
+        ("rc-replication-lag-failover", "redis-session-cache"),
+        ("inc-2103-session-loss", "rc-replication-lag-failover"),
+        ("inc-2103-session-loss", "redis-session-cache"),
     }
     with pytest.raises(KeyError):
         seed.get_subgraph("missing")
@@ -145,16 +152,128 @@ def test_subgraph_respects_depth_in_both_directions(seed):
 def test_export_of_seed_graph(seed):
     graph = json.loads(json.dumps(seed.export_json()))
 
-    assert len(graph["nodes"]) == 17
+    assert len(graph["nodes"]) == 16
     assert len(graph["links"]) == 22
     for node in graph["nodes"]:
         degree = sum(node["id"] in (link["source"], link["target"]) for link in graph["links"])
         assert node["degree"] == degree > 0
         assert node["val"] == 1 + degree
-    # Seed nodes use the same categories as nodes the agent creates.
-    assert {node["category"] for node in graph["nodes"]} <= set(get_args(Category))
+    # Seed nodes use exactly the categories the agent creates.
+    assert {node["category"] for node in graph["nodes"]} == set(get_args(Category))
     # Every node is reachable from any other, so there are no stray islands.
-    assert len(seed.get_subgraph("rag", depth=17)["nodes"]) == 17
+    assert len(seed.get_subgraph("api-gateway", depth=16)["nodes"]) == 16
+
+
+# -- Blast radius -----------------------------------------------------------
+
+
+def brief(entries):
+    return [(entry["id"], entry["hops"]) for entry in entries]
+
+
+def test_blast_radius_of_a_datastore_reaches_every_dependent(seed):
+    result = seed.blast_radius("redis-session-cache", DEPENDENCY_CATEGORIES)
+
+    assert result["node"]["id"] == "redis-session-cache"
+    assert brief(result["upstream"]) == [
+        ("auth-service", 1), ("payment-worker", 1), ("api-gateway", 2), ("checkout-service", 2),
+    ]  # fmt: skip
+    assert result["downstream"] == []
+
+
+def test_blast_radius_of_an_entry_point_lists_its_dependencies(seed):
+    result = seed.blast_radius("api-gateway", DEPENDENCY_CATEGORIES)
+
+    assert result["upstream"] == []
+    assert brief(result["downstream"]) == [
+        ("auth-service", 1), ("checkout-service", 1), ("kafka-payment-events", 2),
+        ("postgres-primary", 2), ("redis-session-cache", 2),
+    ]  # fmt: skip
+
+
+def test_blast_radius_ignores_incidents_root_causes_and_runbooks(seed):
+    # An incident, a root cause and the retry storm all point at these nodes, but
+    # they aren't callers, so they must not count as affected components.
+    for node_id in ("postgres-primary", "api-gateway"):
+        result = seed.blast_radius(node_id, DEPENDENCY_CATEGORIES)
+        found = {entry["category"] for entry in result["upstream"] + result["downstream"]}
+        assert found <= {"service", "datastore"}
+
+
+def test_blast_radius_rejects_non_components_and_unknown_nodes(seed):
+    with pytest.raises(ValueError, match="incident"):
+        seed.blast_radius("inc-2041-gateway-timeouts", DEPENDENCY_CATEGORIES)
+    with pytest.raises(KeyError):
+        seed.blast_radius("missing", DEPENDENCY_CATEGORIES)
+
+
+def test_blast_radius_handles_dependency_cycles(engine):
+    engine.add_node("a", "Service A", "service", "Calls B.")
+    engine.add_node("b", "Service B", "service", "Calls A.")
+    engine.add_edge("a", "b", "depends_on")
+    engine.add_edge("b", "a", "depends_on")
+
+    result = engine.blast_radius("a", DEPENDENCY_CATEGORIES)
+    assert brief(result["upstream"]) == [("b", 1)]
+    assert brief(result["downstream"]) == [("b", 1)]
+
+
+# -- Dependency path --------------------------------------------------------
+
+
+def hops(path):
+    return [(h["source"], h["relation"], h["target"], h["direction"]) for h in path["hops"]]
+
+
+def test_path_follows_edges_forward_when_possible(seed):
+    path = seed.dependency_path("inc-2041-gateway-timeouts", "rb-retry-budget")
+
+    assert path["mode"] == "forward"
+    assert [node["id"] for node in path["nodes"]] == [
+        "inc-2041-gateway-timeouts", "rc-retry-storm", "rb-retry-budget",
+    ]  # fmt: skip
+    assert hops(path) == [
+        ("inc-2041-gateway-timeouts", "triggered_by", "rc-retry-storm", "forward"),
+        ("rc-retry-storm", "mitigated_by", "rb-retry-budget", "forward"),
+    ]
+
+
+def test_path_from_a_dependency_to_its_dependents_is_reverse(seed):
+    # How a Redis failure reaches API Gateway: against the depends_on arrows.
+    path = seed.dependency_path("redis-session-cache", "api-gateway")
+
+    assert path["mode"] == "reverse"
+    assert [node["id"] for node in path["nodes"]] == [
+        "redis-session-cache", "auth-service", "api-gateway",
+    ]  # fmt: skip
+    assert hops(path) == [
+        ("auth-service", "depends_on", "redis-session-cache", "backward"),
+        ("api-gateway", "depends_on", "auth-service", "backward"),
+    ]
+
+
+def test_path_falls_back_to_ignoring_direction(seed):
+    path = seed.dependency_path("inc-2103-session-loss", "rb-pool-recovery")
+
+    assert path["mode"] == "undirected"
+    assert path["nodes"][0]["id"] == "inc-2103-session-loss"
+    assert path["nodes"][-1]["id"] == "rb-pool-recovery"
+    assert {hop["direction"] for hop in path["hops"]} == {"forward", "backward"}
+    for hop in path["hops"]:
+        assert seed.export_json()["links"].count(
+            {"source": hop["source"], "target": hop["target"], "relation": hop["relation"]}
+        ) == 1
+
+
+def test_path_edge_cases(engine):
+    same = engine.dependency_path("api-gateway", "api-gateway")
+    assert [node["id"] for node in same["nodes"]] == ["api-gateway"]
+    assert same["hops"] == []
+
+    engine.add_node("island", "Island", "service", "Not connected to anything.")
+    assert engine.dependency_path("api-gateway", "island") is None
+    with pytest.raises(KeyError):
+        engine.dependency_path("api-gateway", "missing")
 
 
 # -- Sessions ---------------------------------------------------------------
@@ -165,17 +284,17 @@ def test_sessions_are_isolated(seed):
     alice, bob = sessions.get_engine("alice"), sessions.get_engine("bob")
 
     alice.add_node("secret", "Sourdough", "Cooking", "Baking bread with a fermented starter.")
-    alice.add_edge("secret", "rag", "unrelated_to")
-    alice.add_node("raft", "Raft", "Edited", "Edited content")
+    alice.add_edge("secret", "api-gateway", "unrelated_to")
+    alice.add_node("redis-session-cache", "Redis", "Edited", "Edited content")
 
     assert sessions.get_engine("alice") is alice
     assert "secret" in ids(alice.export_json())
     assert alice.semantic_search("baking bread", top_k=1)[0]["node"]["id"] == "secret"
 
     for other in (bob, sessions.get_engine("carol"), seed):
-        assert len(other.export_json()["nodes"]) == 17
+        assert len(other.export_json()["nodes"]) == 16
         assert len(other.export_json()["links"]) == 22
-        assert other.get_node("raft")["category"] == "concept"
+        assert other.get_node("redis-session-cache")["category"] == "datastore"
         assert other.semantic_search("baking bread", top_k=1)[0]["node"]["id"] != "secret"
 
 

@@ -1,222 +1,217 @@
-"""Default "AI & Distributed Systems Architecture" knowledge vault."""
+"""Default OpsGraph vault: a checkout platform with its past incidents.
 
-from __future__ import annotations
+Dependency edges between services and datastores always point from the
+dependent component to the one it relies on, so a failure propagates against
+the arrows: if Redis Session Cache fails, everything with a path to it breaks.
+"""
 
 from app.graph_engine import Embedder, KnowledgeGraphEngine
 
 SEED_NODES: list[dict[str, str]] = [
+    # -- Services ---------------------------------------------------------------
     {
-        "id": "transformer",
-        "label": "Transformer Architecture",
-        "category": "concept",
+        "id": "api-gateway",
+        "label": "API Gateway",
+        "category": "service",
         "content": (
-            "Neural network built from stacked self-attention and feed-forward layers. "
-            "Attention lets every token weigh every other token in parallel, which replaced "
-            "recurrence and made large-scale language model training practical."
+            "Edge entry point for all client traffic. Terminates TLS, authenticates every "
+            "request through Auth Service and routes checkout calls to Checkout Service. "
+            "Upstream timeout is 3 s with 2 automatic retries."
         ),
-        "created_at": "2025-01-08T09:15:00+00:00",
+        "created_at": "2025-02-04T09:00:00+00:00",
     },
     {
-        "id": "llm-inference",
-        "label": "LLM Inference Serving",
-        "category": "system",
+        "id": "auth-service",
+        "label": "Auth Service",
+        "category": "service",
         "content": (
-            "Serving language models at scale means managing GPU memory and latency. "
-            "Continuous batching raises throughput, while the KV cache stores past attention "
-            "keys and values so each new token avoids recomputing the whole prompt."
+            "Validates bearer tokens and resolves user sessions. Each request reads the session "
+            "from Redis Session Cache; a cache miss forces the user to log in again."
         ),
-        "created_at": "2025-01-15T14:30:00+00:00",
+        "created_at": "2025-02-04T09:10:00+00:00",
     },
     {
-        "id": "embeddings",
-        "label": "Text Embeddings",
-        "category": "concept",
+        "id": "checkout-service",
+        "label": "Checkout Service",
+        "category": "service",
         "content": (
-            "Dense numeric vectors that place texts with similar meaning close together. "
-            "Compared using cosine similarity, they power semantic search, clustering and "
-            "deduplication. Small models such as bge-small run well on a CPU."
+            "Builds carts into orders, reads prices and stock from PostgreSQL Primary and "
+            "publishes a PaymentRequested event to Kafka Payment Events for each order."
         ),
-        "created_at": "2025-01-22T10:05:00+00:00",
+        "created_at": "2025-02-11T14:30:00+00:00",
     },
     {
-        "id": "vector-database",
-        "label": "Vector Database",
-        "category": "system",
+        "id": "payment-worker",
+        "label": "Payment Worker",
+        "category": "service",
         "content": (
-            "Stores high-dimensional vectors and answers approximate nearest neighbor queries. "
-            "Index structures such as HNSW and IVF trade a little recall for much lower latency "
-            "than brute-force scanning."
+            "Consumes PaymentRequested events, charges the card provider and writes the result "
+            "to PostgreSQL Primary. Stores idempotency keys in Redis Session Cache so retried "
+            "events never double-charge. Runs 12 pods with a pool of 20 connections each."
         ),
-        "created_at": "2025-02-03T16:40:00+00:00",
+        "created_at": "2025-02-18T11:15:00+00:00",
+    },
+    # -- Datastores ---------------------------------------------------------------
+    {
+        "id": "redis-session-cache",
+        "label": "Redis Session Cache",
+        "category": "datastore",
+        "content": (
+            "Redis cluster with one primary and two replicas holding user sessions and payment "
+            "idempotency keys, with asynchronous replication and a 30-minute session TTL."
+        ),
+        "created_at": "2025-01-28T10:00:00+00:00",
     },
     {
-        "id": "rag",
-        "label": "Retrieval-Augmented Generation",
-        "category": "concept",
+        "id": "postgres-primary",
+        "label": "PostgreSQL Primary",
+        "category": "datastore",
         "content": (
-            "Fetches relevant documents at question time and adds them to the model's prompt. "
-            "Grounding answers in retrieved sources reduces hallucinations and keeps knowledge "
-            "current without retraining."
+            "System of record for orders and payments. Configured for max_connections = 300 "
+            "behind PgBouncer in transaction mode. Single primary with one synchronous replica."
         ),
-        "created_at": "2025-02-11T11:20:00+00:00",
+        "created_at": "2025-01-28T10:20:00+00:00",
     },
     {
-        "id": "knowledge-graph",
-        "label": "Knowledge Graph",
-        "category": "concept",
+        "id": "kafka-payment-events",
+        "label": "Kafka Payment Events",
+        "category": "datastore",
         "content": (
-            "Represents facts as entities joined by typed relationships. Traversing the edges "
-            "answers multi-hop questions and exposes explicit context that similarity search "
-            "alone would miss."
+            "Kafka topic with 24 partitions carrying PaymentRequested and PaymentSettled events "
+            "between Checkout Service and Payment Worker. Retention is 7 days."
         ),
-        "created_at": "2025-02-19T13:00:00+00:00",
+        "created_at": "2025-02-11T15:00:00+00:00",
+    },
+    # -- Incidents ------------------------------------------------------------------
+    {
+        "id": "inc-2041-gateway-timeouts",
+        "label": "INC-2041: API Gateway Timeout Storm",
+        "category": "incident",
+        "content": (
+            "SEV-1, 47 minutes. p99 latency at API Gateway rose from 180 ms to 9 s during a "
+            "flash sale and 31% of checkout requests failed. Gateway and client retries tripled "
+            "the load on Checkout Service and the databases behind it."
+        ),
+        "created_at": "2026-03-14T18:42:00+00:00",
     },
     {
-        "id": "ai-agent",
-        "label": "AI Agent Orchestration",
-        "category": "system",
+        "id": "inc-2077-payment-backlog",
+        "label": "INC-2077: Payment Processing Backlog",
+        "category": "incident",
         "content": (
-            "A language model running in a loop that plans, calls tools, observes the results "
-            "and decides what to do next. Reliable agents need bounded steps, memory, and "
-            "safe retries around every tool call."
+            "SEV-2, 2 h 10 min. Consumer lag on Kafka Payment Events reached 410,000 messages "
+            "while Payment Worker pods waited on database connections. Orders were accepted but "
+            "not charged until the backlog drained."
         ),
-        "created_at": "2025-03-04T09:45:00+00:00",
+        "created_at": "2026-06-02T07:15:00+00:00",
     },
     {
-        "id": "cap-theorem",
-        "label": "CAP Theorem",
-        "category": "concept",
+        "id": "inc-2103-session-loss",
+        "label": "INC-2103: Mass Logout After Redis Failover",
+        "category": "incident",
         "content": (
-            "During a network partition, a distributed data store must choose between "
-            "consistency and availability. Without a partition, the practical trade-off is "
-            "between consistency and latency, as PACELC describes."
+            "SEV-2, 25 minutes. A Redis primary failover promoted a replica that was 40 seconds "
+            "behind. About 180,000 users were logged out, and the login surge then overloaded "
+            "Auth Service."
         ),
-        "created_at": "2025-03-12T15:10:00+00:00",
+        "created_at": "2026-09-21T13:05:00+00:00",
+    },
+    # -- Root causes ------------------------------------------------------------------
+    {
+        "id": "rc-retry-storm",
+        "label": "Retry Storm",
+        "category": "root_cause",
+        "content": (
+            "Retries layered at several hops (client, gateway, service) multiply load on a "
+            "struggling dependency. Without retry budgets, jitter or circuit breakers, a brief "
+            "slowdown becomes a sustained overload."
+        ),
+        "created_at": "2026-03-16T10:00:00+00:00",
     },
     {
-        "id": "raft",
-        "label": "Raft Consensus",
-        "category": "concept",
+        "id": "rc-pool-exhaustion",
+        "label": "Connection Pool Exhaustion",
+        "category": "root_cause",
         "content": (
-            "Keeps a replicated log identical across servers by electing a leader and "
-            "committing entries once a majority acknowledges them. A five-node cluster keeps "
-            "working after two machines crash."
+            "Every database connection is checked out, so new queries queue until they time "
+            "out. Payment Worker's 12 pods × 20 connections plus Checkout Service exceeded the "
+            "300 connections PostgreSQL Primary allows."
         ),
-        "created_at": "2025-03-20T10:30:00+00:00",
+        "created_at": "2026-06-03T09:30:00+00:00",
     },
     {
-        "id": "kafka",
-        "label": "Apache Kafka",
-        "category": "system",
+        "id": "rc-replication-lag-failover",
+        "label": "Failover With Replication Lag",
+        "category": "root_cause",
         "content": (
-            "Distributed event streaming platform built on partitioned, replicated, append-only "
-            "logs. Producers and consumers are decoupled, and consumers track offsets so they "
-            "can replay past messages."
+            "Asynchronous replication let the promoted Redis replica fall behind the primary, so "
+            "writes from the last 40 seconds, including fresh sessions, were lost on failover."
         ),
-        "created_at": "2025-04-02T12:25:00+00:00",
+        "created_at": "2026-09-22T11:45:00+00:00",
+    },
+    # -- Runbooks -------------------------------------------------------------------------
+    {
+        "id": "rb-retry-budget",
+        "label": "Runbook: Shed Load With Retry Budgets",
+        "category": "runbook",
+        "content": (
+            "1. Enable the gateway retry budget (max 10% extra requests). 2. Turn on adaptive "
+            "load shedding for non-checkout routes. 3. Confirm p99 latency recovers below 500 ms "
+            "before restoring retries."
+        ),
+        "created_at": "2026-03-20T16:00:00+00:00",
     },
     {
-        "id": "event-driven",
-        "label": "Event-Driven Architecture",
-        "category": "concept",
+        "id": "rb-pool-recovery",
+        "label": "Runbook: Recover an Exhausted Postgres Pool",
+        "category": "runbook",
         "content": (
-            "Services communicate by publishing and reacting to events instead of calling each "
-            "other directly. This loosens coupling and absorbs traffic spikes, at the cost of "
-            "eventual consistency and harder debugging."
+            "1. Scale Payment Worker down to 6 pods. 2. Terminate idle-in-transaction sessions "
+            "older than 60 s. 3. Lower the per-pod pool to 10 and raise PgBouncer's "
+            "default_pool_size. 4. Scale back up while watching active connections."
         ),
-        "created_at": "2025-04-10T08:50:00+00:00",
+        "created_at": "2026-06-05T12:00:00+00:00",
     },
     {
-        "id": "kubernetes",
-        "label": "Kubernetes",
-        "category": "system",
+        "id": "rb-redis-failover",
+        "label": "Runbook: Safe Redis Failover",
+        "category": "runbook",
         "content": (
-            "Container orchestrator that continuously reconciles the cluster toward a declared "
-            "state. It schedules pods, restarts failed workloads, rolls out new versions and "
-            "autoscales based on demand."
+            "1. Check replica offsets and promote only a replica with lag under 1 s. 2. Enable "
+            "the session grace mode in Auth Service so missing sessions refresh instead of "
+            "logging users out. 3. Rate-limit the login endpoint during recovery."
         ),
-        "created_at": "2025-04-23T17:05:00+00:00",
-    },
-    {
-        "id": "circuit-breaker",
-        "label": "Circuit Breaker Pattern",
-        "category": "concept",
-        "content": (
-            "Stops calling a dependency once its failures cross a threshold, then probes for "
-            "recovery after a cooldown. Failing fast prevents one unhealthy service from causing "
-            "cascading outages."
-        ),
-        "created_at": "2025-05-06T11:55:00+00:00",
-    },
-    {
-        "id": "observability",
-        "label": "Distributed Tracing & Observability",
-        "category": "system",
-        "content": (
-            "Combines metrics, logs and traces to explain what a system is doing. A trace "
-            "follows one request across service boundaries, showing where time was spent and "
-            "which hop failed. OpenTelemetry is the common standard."
-        ),
-        "created_at": "2025-05-14T14:15:00+00:00",
-    },
-    {
-        "id": "ashish-vaswani",
-        "label": "Ashish Vaswani",
-        "category": "person",
-        "content": (
-            "Lead author of the 2017 paper \"Attention Is All You Need\", written with colleagues "
-            "at Google Brain and Google Research, which introduced the Transformer architecture."
-        ),
-        "created_at": "2025-05-21T10:40:00+00:00",
-    },
-    {
-        "id": "hybrid-retrieval-tradeoff",
-        "label": "Hybrid Retrieval Precision Tradeoff",
-        "category": "insight",
-        "content": (
-            "Vector search alone misses exact terms such as product codes, error messages and "
-            "names. Combining it with keyword search fixes those misses, but the merged results "
-            "need reranking to stay precise, which adds latency to every query."
-        ),
-        "created_at": "2025-06-03T16:20:00+00:00",
-    },
-    {
-        "id": "benchmark-reranker-latency",
-        "label": "Benchmark Reranker Latency",
-        "category": "task",
-        "content": (
-            "Measure p50 and p95 latency of a cross-encoder reranker over the top 50 retrieved "
-            "passages on the inference cluster, and decide whether it fits the response-time "
-            "budget."
-        ),
-        "created_at": "2025-06-10T09:30:00+00:00",
+        "created_at": "2026-09-25T09:00:00+00:00",
     },
 ]
 
 # (source, target, relation)
 SEED_EDGES: list[tuple[str, str, str]] = [
-    ("llm-inference", "transformer", "serves"),
-    ("embeddings", "transformer", "produced_by"),
-    ("vector-database", "embeddings", "indexes"),
-    ("rag", "vector-database", "retrieves_from"),
-    ("rag", "embeddings", "encodes_queries_with"),
-    ("rag", "llm-inference", "generates_with"),
-    ("rag", "knowledge-graph", "enriched_by"),
-    ("ai-agent", "rag", "uses_as_tool"),
-    ("ai-agent", "llm-inference", "reasons_with"),
-    ("ai-agent", "circuit-breaker", "protected_by"),
-    ("ai-agent", "event-driven", "coordinates_through"),
-    ("vector-database", "cap-theorem", "constrained_by"),
-    ("raft", "cap-theorem", "favors_consistency_in"),
-    ("kafka", "raft", "replicates_metadata_with"),
-    ("event-driven", "kafka", "implemented_with"),
-    ("kubernetes", "raft", "stores_state_via_etcd"),
-    ("kubernetes", "llm-inference", "schedules"),
-    ("observability", "circuit-breaker", "monitors"),
-    ("ashish-vaswani", "transformer", "introduced"),
-    ("hybrid-retrieval-tradeoff", "rag", "improves_recall_of"),
-    ("hybrid-retrieval-tradeoff", "vector-database", "complements"),
-    ("benchmark-reranker-latency", "llm-inference", "measures_latency_budget_of"),
+    # Dependencies: source relies on target.
+    ("api-gateway", "auth-service", "depends_on"),
+    ("api-gateway", "checkout-service", "routes_to"),
+    ("auth-service", "redis-session-cache", "depends_on"),
+    ("checkout-service", "auth-service", "depends_on"),
+    ("checkout-service", "postgres-primary", "reads_from"),
+    ("checkout-service", "kafka-payment-events", "publishes_to"),
+    ("payment-worker", "kafka-payment-events", "consumes_from"),
+    ("payment-worker", "redis-session-cache", "depends_on"),
+    ("payment-worker", "postgres-primary", "writes_to"),
+    # Incidents: what they hit and what caused them.
+    ("inc-2041-gateway-timeouts", "api-gateway", "impacts"),
+    ("inc-2041-gateway-timeouts", "rc-retry-storm", "triggered_by"),
+    ("inc-2077-payment-backlog", "payment-worker", "impacts"),
+    ("inc-2077-payment-backlog", "rc-pool-exhaustion", "triggered_by"),
+    ("inc-2103-session-loss", "redis-session-cache", "impacts"),
+    ("inc-2103-session-loss", "rc-replication-lag-failover", "triggered_by"),
+    # Root causes: where they occur, how they interact and how to fix them.
+    ("rc-retry-storm", "rc-pool-exhaustion", "amplifies"),
+    ("rc-retry-storm", "api-gateway", "originates_at"),
+    ("rc-pool-exhaustion", "postgres-primary", "occurs_in"),
+    ("rc-replication-lag-failover", "redis-session-cache", "occurs_in"),
+    ("rc-retry-storm", "rb-retry-budget", "mitigated_by"),
+    ("rc-pool-exhaustion", "rb-pool-recovery", "mitigated_by"),
+    ("rc-replication-lag-failover", "rb-redis-failover", "mitigated_by"),
 ]
 
 

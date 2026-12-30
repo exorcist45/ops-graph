@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Jarvis Knowledge Agent</title>
+  <title>OpsGraph // Incident &amp; RCA Copilot</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%2322d3ee'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%2322d3ee' stroke-opacity='.4' stroke-width='2'/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
   <script src="https://cdn.jsdelivr.net/npm/force-graph@1.51.4/dist/force-graph.min.js" integrity="sha384-Hm6GpQcTNI5VqGgGS7lLxTGtEFcxu/kOVV0B7ozIZRu9blWVvigv5httJQZ2qZmY" crossorigin="anonymous"></script>
@@ -12,11 +12,11 @@
     @theme {
       --color-void: #050811;
       --color-neon: #22d3ee;
-      --color-concept: #22d3ee;
-      --color-system: #a78bfa;
-      --color-person: #f472b6;
-      --color-task: #fbbf24;
-      --color-insight: #34d399;
+      --color-service: #22d3ee;
+      --color-datastore: #a78bfa;
+      --color-incident: #fb7185;
+      --color-root-cause: #fbbf24;
+      --color-runbook: #34d399;
       --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
     }
     @layer components {
@@ -75,27 +75,27 @@
       <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
       <span class="sr-only">Toggle inspector</span>
     </button>
-    <div class="min-w-0">
-      <h1 class="whitespace-nowrap text-xs font-bold tracking-[0.2em] text-cyan-200 sm:text-sm sm:tracking-[0.3em]">J.A.R.V.I.S.<span class="hidden text-cyan-300/50 md:inline"> // NEURAL KNOWLEDGE GRAPH</span></h1>
+    <div class="min-w-0 shrink-0">
+      <h1 class="whitespace-nowrap text-xs font-bold tracking-[0.2em] text-cyan-200 sm:text-sm sm:tracking-[0.3em]">OPSGRAPH<span class="hidden text-cyan-300/50 md:inline"> // INCIDENT &amp; RCA COPILOT</span></h1>
       <div class="flex items-center gap-2 whitespace-nowrap text-[10px] tracking-[0.15em] text-slate-400 sm:gap-3 sm:tracking-[0.2em]">
         <span><span id="node-count" class="text-cyan-200">0</span> NODES</span>
         <span><span id="link-count" class="text-cyan-200">0</span> EDGES</span>
         <span id="api-status" class="hidden items-center gap-1.5 sm:flex"><span class="size-1.5 rounded-full bg-slate-500"></span><span>LINKING…</span></span>
       </div>
     </div>
-    <ul id="legend" class="ml-auto hidden items-center gap-3 text-[10px] uppercase tracking-[0.18em] text-slate-300 xl:flex" aria-label="Category colors"></ul>
+    <ul id="legend" class="ml-auto hidden min-w-0 items-center gap-3 whitespace-nowrap text-[10px] uppercase tracking-[0.16em] text-slate-300 xl:flex" aria-label="Category colors"></ul>
     <div class="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2 xl:ml-4">
       <button id="fit-btn" class="hud-btn" title="Zoom to fit">
         <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-        <span class="hidden lg:inline">Zoom to fit</span>
+        <span class="hidden 2xl:inline">Zoom to fit</span>
       </button>
       <button id="reset-btn" class="hud-btn" title="Reset vault">
         <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
-        <span class="hidden lg:inline">Reset vault</span>
+        <span class="hidden 2xl:inline">Reset vault</span>
       </button>
       <button id="settings-btn" class="hud-btn" title="Settings and API key">
         <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 7a4 4 0 1 1-3.9 4.9L3 20v-3l2-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7z"/></svg>
-        <span class="hidden lg:inline">API key</span>
+        <span class="hidden 2xl:inline">API key</span>
       </button>
       <button id="terminal-toggle" class="hud-btn px-2 lg:hidden" aria-controls="terminal" aria-expanded="true" title="Agent terminal">
         <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"/></svg>
@@ -136,14 +136,14 @@
 
     <section id="panel-ingest" role="tabpanel" aria-labelledby="tab-ingest" class="scrollbar-thin hidden flex-1 overflow-y-auto p-4" hidden>
       <form id="ingest-form" class="space-y-3">
-        <p class="text-xs leading-relaxed text-slate-400">Paste notes or drop a file. Jarvis extracts up to 5 key entities and links them into your graph.</p>
+        <p class="text-xs leading-relaxed text-slate-400">Paste a post-mortem, incident log or runbook, or drop a file. OpsGraph extracts up to 5 key services, datastores, incidents, root causes and runbooks and links them into your graph.</p>
         <label class="block space-y-1.5">
           <span class="hud-label">Title</span>
-          <input id="ingest-title" class="hud-input" maxlength="200" placeholder="e.g. Architecture review notes">
+          <input id="ingest-title" class="hud-input" maxlength="200" placeholder="e.g. INC-2150 post-mortem">
         </label>
         <label class="block space-y-1.5">
           <span class="hud-label">Text</span>
-          <textarea id="ingest-text" class="hud-input scrollbar-thin h-40 resize-y" maxlength="100000" placeholder="Paste raw notes or an article…"></textarea>
+          <textarea id="ingest-text" class="hud-input scrollbar-thin h-40 resize-y" maxlength="100000" placeholder="Paste a post-mortem, incident timeline, log excerpt or runbook…"></textarea>
         </label>
         <div id="dropzone" class="rounded-lg border border-dashed border-cyan-300/30 bg-cyan-400/5 p-4 text-center text-xs text-slate-400 transition" tabindex="0" role="button" aria-label="Choose a .md or .txt file to ingest">
           <svg viewBox="0 0 24 24" class="mx-auto mb-2 size-6 text-cyan-300/60" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
@@ -160,7 +160,7 @@
   <section id="terminal" class="glass fixed inset-x-3 bottom-3 z-20 flex h-[55dvh] flex-col rounded-xl transition-transform duration-300 lg:inset-x-auto lg:right-3 lg:top-[4.25rem] lg:h-auto lg:w-[410px]" aria-label="Agent terminal">
     <div class="flex items-center justify-between border-b border-cyan-300/10 px-4 py-3">
       <h2 class="hud-label">Agent terminal</h2>
-      <button id="voice-toggle" class="hud-btn px-2 py-1 text-[10px]" aria-pressed="false" title="Speak Jarvis's answers aloud">
+      <button id="voice-toggle" class="hud-btn px-2 py-1 text-[10px]" aria-pressed="false" title="Speak OpsGraph's answers aloud">
         <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>
         <span>Voice reply: <span id="voice-state">off</span></span>
       </button>
@@ -169,7 +169,7 @@
 
     <div id="messages" class="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite">
       <div id="welcome" class="space-y-4">
-        <p class="text-sm leading-relaxed text-slate-300">Online. Ask about your knowledge vault, or tell me something to remember.</p>
+        <p class="text-sm leading-relaxed text-slate-300">Online. Ask what breaks if a component fails, trace an incident to its root cause and runbook, or paste a post-mortem to record.</p>
         <div id="starters" class="flex flex-col gap-2"></div>
       </div>
     </div>
@@ -179,7 +179,7 @@
         <button id="mic-btn" type="button" class="hud-btn hidden size-10 shrink-0 justify-center rounded-full p-0" title="Hold to talk" aria-label="Hold to talk">
           <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
         </button>
-        <textarea id="chat-input" rows="1" maxlength="8000" class="hud-input scrollbar-thin max-h-32 min-h-10 flex-1 resize-none" placeholder="Ask Jarvis…" aria-label="Message"></textarea>
+        <textarea id="chat-input" rows="1" maxlength="8000" class="hud-input scrollbar-thin max-h-32 min-h-10 flex-1 resize-none" placeholder="Ask OpsGraph…" aria-label="Message"></textarea>
         <button id="send-btn" type="submit" class="hud-btn size-10 shrink-0 justify-center p-0" aria-label="Send">
           <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
@@ -217,22 +217,24 @@
   // ---------------------------------------------------------------------------
 
   const CATEGORY_COLORS = {
-    concept: "#22d3ee",
-    system: "#a78bfa",
-    person: "#f472b6",
-    task: "#fbbf24",
-    insight: "#34d399",
+    service: "#22d3ee",
+    datastore: "#a78bfa",
+    incident: "#fb7185",
+    root_cause: "#fbbf24",
+    runbook: "#34d399",
   };
   const FALLBACK_COLOR = "#94a3b8";
   const STARTERS = [
-    "How does Raft Consensus relate to our systems?",
-    "Summarize open tasks and architectural insights",
-    "Map out how LLM Inference Serving connects to RAG",
+    "Trace the blast radius if Redis Session Cache goes down",
+    "What is the shortest path from the API Gateway timeout incident to its mitigation runbook?",
+    "Analyze recent incidents caused by retry storms",
   ];
   const TOOL_NAMES = {
     search_knowledge_graph: "SEARCH",
     create_or_update_node: "WRITE NODE",
     link_nodes: "LINK",
+    trace_blast_radius: "BLAST RADIUS",
+    find_dependency_path: "PATH",
     ingest_raw_text: "INGEST",
   };
   const SESSION_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -249,22 +251,22 @@
     nodes: [],
     links: [],
     chatHistory: [],
-    customApiKey: sessionStorage.getItem("jarvis.apiKey") || "",
+    customApiKey: sessionStorage.getItem("opsgraph.apiKey") || "",
     serverKeyConfigured: null,
     busy: false,
     selectedId: null,
     hoverId: null,
     activation: new Map(), // id -> {tier: "focus" | "near", at: ms}
-    voiceReply: localStorage.getItem("jarvis.voiceReply") === "on",
+    voiceReply: localStorage.getItem("opsgraph.voiceReply") === "on",
     drawerOpen: window.matchMedia("(min-width: 1024px)").matches,
     terminalOpen: true,
   };
 
   function loadSessionId() {
-    let id = localStorage.getItem("jarvis.sessionId");
+    let id = localStorage.getItem("opsgraph.sessionId");
     if (!id || !SESSION_PATTERN.test(id)) {
       id = crypto.randomUUID ? crypto.randomUUID() : randomHex(16);
-      localStorage.setItem("jarvis.sessionId", id);
+      localStorage.setItem("opsgraph.sessionId", id);
     }
     return id;
   }
@@ -344,7 +346,7 @@
     try {
       response = await fetch(path, { method, headers, body });
     } catch {
-      throw new ApiError("Can't reach the Jarvis server. Check that it's running.", 0);
+      throw new ApiError("Can't reach the OpsGraph server. Check that it's running.", 0);
     }
     if (!response.ok) throw await toApiError(response);
     return response;
@@ -426,7 +428,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Activation (which nodes Jarvis is thinking about)
+  // Activation (which nodes OpsGraph is reasoning about)
   // ---------------------------------------------------------------------------
 
   function activate(focusIds = [], nearIds = []) {
@@ -655,7 +657,7 @@
   function renderInspector(node) {
     const color = colorOf(node.category);
     const badge = $("node-category");
-    badge.textContent = node.category;
+    badge.textContent = node.category.replaceAll("_", " ");
     badge.style.color = color;
     badge.style.borderColor = rgba(color, 0.5);
     badge.style.backgroundColor = rgba(color, 0.1);
@@ -744,7 +746,7 @@
       : state.serverKeyConfigured
         ? "Using the server's shared key, limited to 15 chats and 15 ingests per hour. Add your own key to remove the limit."
         : state.serverKeyConfigured === false
-          ? "This server has no Gemini API key. Add your own to chat with Jarvis and ingest notes."
+          ? "This server has no Gemini API key. Add your own to chat with OpsGraph and ingest documents."
           : "The server can't be reached right now.";
   }
 
@@ -899,6 +901,8 @@
       case "search_knowledge_graph": return `“${clip(args.query || "")}”`;
       case "create_or_update_node": return `${args.label || ""} [${args.category || "?"}]`;
       case "link_nodes": return `${args.source_label} → ${args.target_label} (${args.relation})`;
+      case "trace_blast_radius": return `if ${args.node_label} fails`;
+      case "find_dependency_path": return `${args.source_label} ⇢ ${args.target_label}`;
       case "ingest_raw_text": return `“${clip(args.title || "")}”`;
       default: return "";
     }
@@ -959,7 +963,7 @@
         json: { session_id: sessionId, message, history },
       });
       await readEvents(response, handle);
-      if (!finished) reply.error(new ApiError("The connection closed before Jarvis finished.", 0));
+      if (!finished) reply.error(new ApiError("The connection closed before OpsGraph finished.", 0));
     } catch (error) {
       reply.error(error);
     } finally {
@@ -1046,7 +1050,7 @@
       form.append("file", pendingFile);
       request = { method: "POST", withKey: true, form };
     } else if (text) {
-      request = { method: "POST", withKey: true, json: { session_id: sessionId, title: title || "Pasted notes", text } };
+      request = { method: "POST", withKey: true, json: { session_id: sessionId, title: title || "Pasted incident notes", text } };
     } else {
       toast("Paste some text or choose a file first.", "error");
       return;
@@ -1157,7 +1161,7 @@
       const dot = el("span", "size-2 rounded-full");
       dot.style.backgroundColor = color;
       dot.style.boxShadow = `0 0 8px ${color}`;
-      item.append(dot, name);
+      item.append(dot, name.replaceAll("_", " "));
       legend.append(item);
     }
 
@@ -1194,15 +1198,15 @@
 
     $("api-key-save").addEventListener("click", () => {
       state.customApiKey = $("api-key-input").value.trim();
-      if (state.customApiKey) sessionStorage.setItem("jarvis.apiKey", state.customApiKey);
-      else sessionStorage.removeItem("jarvis.apiKey");
+      if (state.customApiKey) sessionStorage.setItem("opsgraph.apiKey", state.customApiKey);
+      else sessionStorage.removeItem("opsgraph.apiKey");
       renderApiStatus();
       toast(state.customApiKey ? "Using your API key for this tab." : "Using the server's shared key.", "success");
     });
     $("api-key-clear").addEventListener("click", () => {
       $("api-key-input").value = "";
       state.customApiKey = "";
-      sessionStorage.removeItem("jarvis.apiKey");
+      sessionStorage.removeItem("opsgraph.apiKey");
       renderApiStatus();
     });
 
@@ -1270,7 +1274,7 @@
     if (!("speechSynthesis" in window)) $("voice-toggle").classList.add("hidden");
     $("voice-toggle").addEventListener("click", () => {
       state.voiceReply = !state.voiceReply;
-      localStorage.setItem("jarvis.voiceReply", state.voiceReply ? "on" : "off");
+      localStorage.setItem("opsgraph.voiceReply", state.voiceReply ? "on" : "off");
       if (!state.voiceReply) stopSpeaking();
       renderVoiceToggle();
     });
